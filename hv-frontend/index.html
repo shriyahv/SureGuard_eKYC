@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>HyperVerge eKYC Demo</title>
+
+    <!-- HyperVerge Web SDK -->
+    <script src="https://hv-web-sdk-cdn.hyperverge.co/hyperverge-web-sdk@8.11.5/src/sdk.min.js"></script>
+
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        padding: 40px;
+      }
+      input {
+        padding: 8px;
+        margin-right: 8px;
+      }
+      button {
+        padding: 8px 16px;
+        cursor: pointer;
+      }
+      #status {
+        margin-top: 20px;
+        font-weight: bold;
+      }
+      pre {
+        margin-top: 20px;
+        background: #f4f4f4;
+        padding: 12px;
+        border-radius: 6px;
+        max-height: 400px;
+        overflow: auto;
+      }
+    </style>
+  </head>
+
+  <body>
+    <h2>HyperVerge eKYC Demo</h2>
+
+    <input
+      type="text"
+      id="fullNameInput"
+      placeholder="Enter full name"
+    />
+
+    <button id="startBtn">Start eKYC</button>
+
+    <div id="status"></div>
+    <pre id="output"></pre>
+
+    <script>
+      const startBtn = document.getElementById("startBtn");
+      const statusDiv = document.getElementById("status");
+      const outputPre = document.getElementById("output");
+
+      const BASE_URL =
+        "https://angelina-uncompendious-saliently.ngrok-free.dev";
+
+      // 🔁 Poll backend until webhook marks results ready
+      async function waitForResults(transactionId) {
+        statusDiv.innerText = "⏳ Waiting for backend confirmation...";
+
+        while (true) {
+          const res = await fetch(
+            `${BASE_URL}/status/${transactionId}`,
+            {
+              headers: {
+                "ngrok-skip-browser-warning": "true"
+              }
+            }
+          );
+
+          const data = await res.json();
+
+          if (data.ready) {
+            return data.status;
+          }
+
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+
+      startBtn.onclick = async () => {
+        try {
+          outputPre.innerText = "";
+          statusDiv.innerText = "Starting eKYC...";
+          console.log("🚀 Start eKYC clicked");
+
+          const fullName = document.getElementById("fullNameInput").value;
+          if (!fullName) {
+            alert("Please enter full name");
+            return;
+          }
+
+          // 1️⃣ Call backend auth API
+          const response = await fetch(`${BASE_URL}/auth`, {
+            headers: {
+              "ngrok-skip-browser-warning": "true"
+            }
+          });
+
+          if (!response.ok) {
+            throw new Error("Auth API failed");
+          }
+
+          const { authToken, transactionId } = await response.json();
+          console.log("✅ Auth response:", transactionId);
+
+          // 2️⃣ Create SDK config
+          const hyperKycConfig = new HyperKycConfig(
+            authToken,                       // keep Bearer
+            "safeGuard_life_insurance_eKYC", // workflow ID
+            transactionId,
+            true
+          );
+
+          // 3️⃣ Pass workflow inputs
+          hyperKycConfig.setInputs({
+            fullName
+          });
+
+          // 4️⃣ Launch SDK
+          HyperKYCModule.launch(hyperKycConfig, async (result) => {
+            console.log("📦 SDK Result:", result);
+
+            if (
+              result.status === "auto_approved" ||
+              result.status === "needs_review" ||
+              result.status === "auto_declined"
+            ) {
+              statusDiv.innerText =
+                "📨 SDK finished. Waiting for backend...";
+
+              // 5️⃣ Wait for webhook → backend confirmation
+              const finalStatus = await waitForResults(transactionId);
+
+              statusDiv.innerText =
+                "✅ Backend confirmed status: " + finalStatus;
+
+              // 6️⃣ Fetch outputs from backend
+              const outputsRes = await fetch(`${BASE_URL}/outputs`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "ngrok-skip-browser-warning": "true"
+                },
+                body: JSON.stringify({ transactionId })
+              });
+
+              const outputs = await outputsRes.json();
+              outputPre.innerText = JSON.stringify(outputs, null, 2);
+            }
+
+            if (result.status === "user_cancelled") {
+              statusDiv.innerText = "⚠️ User cancelled the flow";
+            }
+
+            if (result.status === "error") {
+              statusDiv.innerText = "❌ SDK error occurred";
+              console.error(result);
+            }
+          });
+        } catch (err) {
+          console.error("❌ Error:", err);
+          statusDiv.innerText = "❌ Failed to start eKYC";
+        }
+      };
+    </script>
+  </body>
+</html>
